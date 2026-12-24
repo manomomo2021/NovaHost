@@ -509,6 +509,15 @@ export function startDeployment(id: string): DeploymentSummary | null {
   const pyMatch = effectiveCmd.match(/^(python3?|py)\s+([^\s]+\.py)\b/i);
   const nodeMatch = effectiveCmd.match(/^node\s+([^\s]+\.(?:m|c)?js)\b/i);
 
+  // On Linux, fall back to python3 if `python` binary is not on PATH
+  if (pyMatch && process.platform !== "win32" && pyMatch[1].toLowerCase() === "python") {
+    const hasPython = spawnSync("which", ["python"], { stdio: "ignore" }).status === 0;
+    const hasPython3 = spawnSync("which", ["python3"], { stdio: "ignore" }).status === 0;
+    if (!hasPython && hasPython3) {
+      effectiveCmd = effectiveCmd.replace(/^python\b/i, "python3");
+    }
+  }
+
   if (pyMatch && !fs.existsSync(path.join(cwd, pyMatch[2]))) {
     const candidates = ["run_all.py", "bot.py", "app.py", "main.py", "run.py", "server.py"];
     const rootPy = fs

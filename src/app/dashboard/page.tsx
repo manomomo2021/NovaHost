@@ -56,6 +56,11 @@ export default function DashboardPage() {
   const isAr = lang === "ar";
 
   const [deployments, setDeployments] = useState<DeploymentSummary[]>([]);
+  const [runtimeInfo, setRuntimeInfo] = useState<{
+    serverless: boolean;
+    hasPython: boolean;
+    platform: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -119,6 +124,7 @@ export default function DashboardPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "API error");
       setDeployments(data.deployments || []);
+      if (data.runtimeInfo) setRuntimeInfo(data.runtimeInfo);
       setApiError(null);
       setSelectedId((prev) => {
         if (prev && data.deployments.some((d: DeploymentSummary) => d.id === prev)) {
@@ -710,15 +716,36 @@ export default function DashboardPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
-      {/* Live Runtime Banner */}
-      <div className="flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs sm:text-sm text-emerald-200">
-        <Zap className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
-        <span>
-          {isAr
-            ? "محرك التشغيل الحقيقي نشط! كل عملية نشر، ملف، أمر Shell، متغير .env، ونسخة احتياطية يتم تنفيذها وحفظها فعلياً داخل مجلد .novahost-data على السيرفر."
-            : "Live Runtime Engine Active! Every deployment, file, Shell command, .env variable, and backup executes for real inside .novahost-data on the host server."}
-        </span>
-      </div>
+      {/* Live Runtime / Serverless Banner */}
+      {runtimeInfo?.serverless ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-100">
+          <div className="flex items-start gap-3">
+            <Zap className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+            <span>
+              {isAr
+                ? "أنت الآن على Vercel (بيئة Serverless بدون Python وبدون تخزين دائم). لتشغيل بوتات Python/Node.js حقيقية 24/7 مع حفظ دائم، انشر هذا المشروع على Render أو Railway أو VPS باستخدام ملف Dockerfile الجاهز!"
+                : "You are running on Vercel Serverless (no Python, ephemeral /tmp storage). For real 24/7 Python/Node.js bots with persistent storage, deploy this repo on Render, Railway, or a VPS using the included Dockerfile."}
+            </span>
+          </div>
+          <a
+            href="https://render.com/deploy?repo=https://github.com/manomomo2021/NovaHost"
+            target="_blank"
+            rel="noreferrer"
+            className="shrink-0 rounded-lg bg-amber-500/20 border border-amber-400/40 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30 text-center"
+          >
+            {isAr ? "تشغيل على Render (Docker)" : "Deploy on Render"}
+          </a>
+        </div>
+      ) : (
+        <div className="flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs sm:text-sm text-emerald-200">
+          <Zap className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+          <span>
+            {isAr
+              ? `محرك التشغيل الحقيقي نشط! (${runtimeInfo?.hasPython ? "Python + Node.js متوفران" : "Node.js متوفر"}) — كل عملية نشر، ملف، أمر Shell، متغير .env، ونسخة احتياطية يتم تنفيذها وحفظها فعلياً على السيرفر.`
+              : `Live Runtime Engine Active! (${runtimeInfo?.hasPython ? "Python + Node.js ready" : "Node.js ready"}) — Every deployment, file, Shell command, .env variable, and backup executes for real on the host server.`}
+          </span>
+        </div>
+      )}
 
       {apiError && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
