@@ -336,12 +336,33 @@ export default function DashboardPage() {
         ? `جاري رفع 0 / ${items.length} ملف...`
         : `Uploading 0 / ${items.length} files...`
     );
-    const BATCH_SIZE = 25;
+
+    // Group into batches <= 10 files and <= 2.5 MB (safe for Vercel 4.5 MB limit)
+    const MAX_BATCH_FILES = 10;
+    const MAX_BATCH_BYTES = 2.5 * 1024 * 1024;
+    const batches: Array<Array<{ file: File; relPath: string }>> = [];
+    let currentBatch: Array<{ file: File; relPath: string }> = [];
+    let currentBytes = 0;
+
+    for (const item of items) {
+      if (
+        currentBatch.length > 0 &&
+        (currentBatch.length >= MAX_BATCH_FILES ||
+          currentBytes + item.file.size > MAX_BATCH_BYTES)
+      ) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentBytes = 0;
+      }
+      currentBatch.push(item);
+      currentBytes += item.file.size;
+    }
+    if (currentBatch.length > 0) batches.push(currentBatch);
+
     let uploadedTotal = 0;
 
     try {
-      for (let i = 0; i < items.length; i += BATCH_SIZE) {
-        const slice = items.slice(i, i + BATCH_SIZE);
+      for (const slice of batches) {
         const form = new FormData();
         form.append("path", currentPath);
         for (const item of slice) {
@@ -353,8 +374,21 @@ export default function DashboardPage() {
           body: form,
         });
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || "Upload failed");
+          const rawText = await res.text().catch(() => "");
+          let errMsg = `HTTP ${res.status}`;
+          try {
+            const parsed = JSON.parse(rawText);
+            if (parsed.error) errMsg = parsed.error;
+          } catch {
+            if (res.status === 413) {
+              errMsg = isAr
+                ? "حجم الملف أكبر من الحد المسموح على Vercel (4.5 MB للطلب)."
+                : "File exceeds Vercel 4.5 MB request body limit.";
+            } else if (rawText) {
+              errMsg = rawText.slice(0, 120);
+            }
+          }
+          throw new Error(errMsg);
         }
         uploadedTotal += slice.length;
         setUploadStatus(
