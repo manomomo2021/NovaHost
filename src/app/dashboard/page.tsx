@@ -316,9 +316,13 @@ export default function DashboardPage() {
         }),
       });
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
         setFileSaved(true);
         setTimeout(() => setFileSaved(false), 1600);
         fetchFiles(currentPath);
+        if (data.envImported > 0) {
+          fetchDeployments();
+        }
       }
     } finally {
       setFileSaving(false);
@@ -360,6 +364,7 @@ export default function DashboardPage() {
     if (currentBatch.length > 0) batches.push(currentBatch);
 
     let uploadedTotal = 0;
+    let envImportedTotal = 0;
 
     try {
       for (const slice of batches) {
@@ -390,6 +395,10 @@ export default function DashboardPage() {
           }
           throw new Error(errMsg);
         }
+        const data = await res.json().catch(() => ({}));
+        if (typeof data.envImported === "number") {
+          envImportedTotal += data.envImported;
+        }
         uploadedTotal += slice.length;
         setUploadStatus(
           isAr
@@ -404,14 +413,20 @@ export default function DashboardPage() {
             ? ` (تم تجاهل ${skippedCount} ملف من المجلدات المؤقتة)`
             : ` (skipped ${skippedCount} ignored files)`
           : "";
+      const envNote =
+        envImportedTotal > 0
+          ? isAr
+            ? ` • تم استيراد ${envImportedTotal} متغير من .env تلقائياً!`
+            : ` • Auto-imported ${envImportedTotal} var(s) from .env!`
+          : "";
       setUploadStatus(
         isAr
-          ? `تم رفع ${uploadedTotal} ملف بنجاح!${skipNote}`
-          : `Uploaded ${uploadedTotal} files successfully!${skipNote}`
+          ? `تم رفع ${uploadedTotal} ملف بنجاح!${envNote}${skipNote}`
+          : `Uploaded ${uploadedTotal} files successfully!${envNote}${skipNote}`
       );
       await fetchFiles(currentPath);
       await fetchDeployments();
-      setTimeout(() => setUploadStatus(null), 5000);
+      setTimeout(() => setUploadStatus(null), 6000);
     } catch (err) {
       setUploadStatus(
         err instanceof Error

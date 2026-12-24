@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   createFolder,
   deleteFileOrFolder,
+  importEnvFromFile,
   listFiles,
   readFileContent,
   writeFileContent,
@@ -50,6 +51,7 @@ export async function POST(
       const fileEntries = form.getAll("files");
       const relEntries = form.getAll("relPaths");
       const uploaded: string[] = [];
+      let envImported = 0;
 
       for (let i = 0; i < fileEntries.length; i++) {
         const val = fileEntries[i];
@@ -69,8 +71,19 @@ export async function POST(
         const rel = targetDir ? `${targetDir}/${cleanRel}` : cleanRel;
         writeFileContent(id, rel, buf);
         uploaded.push(rel);
+
+        // Auto-import root .env file into Environment Variables tab
+        if (rel === ".env") {
+          const imported = importEnvFromFile(id, buf.toString("utf8"));
+          envImported += imported.importedCount;
+        }
       }
-      return NextResponse.json({ ok: true, uploaded, count: uploaded.length });
+      return NextResponse.json({
+        ok: true,
+        uploaded,
+        count: uploaded.length,
+        envImported,
+      });
     }
 
     // JSON actions: write file or mkdir
@@ -81,12 +94,17 @@ export async function POST(
       return NextResponse.json({ error: "Path is required" }, { status: 400 });
     }
 
+    let envImported = 0;
     if (action === "mkdir") {
       createFolder(id, relPath);
     } else {
-      writeFileContent(id, relPath, String(body.content ?? ""));
+      const content = String(body.content ?? "");
+      writeFileContent(id, relPath, content);
+      if (relPath.replace(/\\/g, "/").replace(/^\/+/, "") === ".env") {
+        envImported = importEnvFromFile(id, content).importedCount;
+      }
     }
-    return NextResponse.json({ ok: true, path: relPath });
+    return NextResponse.json({ ok: true, path: relPath, envImported });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "File operation failed";
     return NextResponse.json({ error: msg }, { status: 400 });

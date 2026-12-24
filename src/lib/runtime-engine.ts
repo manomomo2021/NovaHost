@@ -136,6 +136,61 @@ function syncEnvFile(id: string, env: EnvVar[]) {
   fs.writeFileSync(path.join(dir, ".env"), content + (content ? "\n" : ""), "utf8");
 }
 
+export function parseEnvContent(content: string): Array<{ key: string; value: string }> {
+  const result: Array<{ key: string; value: string }> = [];
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  for (const raw of lines) {
+    let line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("export ")) line = line.slice(7).trim();
+    const eqIdx = line.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = line.slice(0, eqIdx).trim();
+    if (!key || !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key)) continue;
+    let value = line.slice(eqIdx + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    }
+    result.push({ key, value });
+  }
+  return result;
+}
+
+export function importEnvFromFile(
+  id: string,
+  content: string
+): { importedCount: number; env: EnvVar[] } {
+  const parsed = parseEnvContent(content);
+  if (parsed.length === 0) return { importedCount: 0, env: [] };
+
+  const items = loadRegistry();
+  const idx = items.findIndex((r) => r.id === id);
+  if (idx === -1) return { importedCount: 0, env: [] };
+
+  const merged = new Map<string, EnvVar>();
+  for (const existing of items[idx].env) {
+    merged.set(existing.key, existing);
+  }
+  for (const entry of parsed) {
+    const prev = merged.get(entry.key);
+    merged.set(entry.key, {
+      id: prev?.id ?? `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      key: entry.key,
+      value: entry.value,
+    });
+  }
+
+  const nextEnv = Array.from(merged.values());
+  items[idx] = { ...items[idx], env: nextEnv };
+  saveRegistry(items);
+  syncEnvFile(id, nextEnv);
+  pushLog(id, "READY", `Imported ${parsed.length} variable(s) from uploaded .env file.`);
+  return { importedCount: parsed.length, env: nextEnv };
+}
+
 function pushLog(id: string, level: LogLine["level"], message: string) {
   const state = getState();
   const list = state.logs.get(id) ?? [];
