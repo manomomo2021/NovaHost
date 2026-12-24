@@ -82,9 +82,11 @@ export default function DashboardPage() {
   const [fileSaving, setFileSaving] = useState(false);
   const [fileSaved, setFileSaved] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [newItemMode, setNewItemMode] = useState<"file" | "folder" | null>(null);
   const [newItemName, setNewItemName] = useState("");
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadFolderInputRef = useRef<HTMLInputElement | null>(null);
 
   // Env vars
   const [newEnvKey, setNewEnvKey] = useState("");
@@ -323,24 +325,126 @@ export default function DashboardPage() {
     }
   };
 
-  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!selected || !e.target.files?.length) return;
+  const uploadBatch = async (
+    items: Array<{ file: File; relPath: string }>,
+    skippedCount = 0
+  ) => {
+    if (!selected || items.length === 0) return;
     setUploading(true);
+    setUploadStatus(
+      isAr
+        ? `جاري رفع 0 / ${items.length} ملف...`
+        : `Uploading 0 / ${items.length} files...`
+    );
+    const BATCH_SIZE = 25;
+    let uploadedTotal = 0;
+
     try {
-      const form = new FormData();
-      form.append("path", currentPath);
-      Array.from(e.target.files).forEach((f) => form.append("files", f));
-      const res = await fetch(`/api/deployments/${selected.id}/files`, {
-        method: "POST",
-        body: form,
-      });
-      if (res.ok) {
-        await fetchFiles(currentPath);
+      for (let i = 0; i < items.length; i += BATCH_SIZE) {
+        const slice = items.slice(i, i + BATCH_SIZE);
+        const form = new FormData();
+        form.append("path", currentPath);
+        for (const item of slice) {
+          form.append("files", item.file);
+          form.append("relPaths", item.relPath);
+        }
+        const res = await fetch(`/api/deployments/${selected.id}/files`, {
+          method: "POST",
+          body: form,
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || "Upload failed");
+        }
+        uploadedTotal += slice.length;
+        setUploadStatus(
+          isAr
+            ? `جاري رفع ${uploadedTotal} / ${items.length} ملف...`
+            : `Uploading ${uploadedTotal} / ${items.length} files...`
+        );
       }
+
+      const skipNote =
+        skippedCount > 0
+          ? isAr
+            ? ` (تم تجاهل ${skippedCount} ملف من المجلدات المؤقتة)`
+            : ` (skipped ${skippedCount} ignored files)`
+          : "";
+      setUploadStatus(
+        isAr
+          ? `تم رفع ${uploadedTotal} ملف بنجاح!${skipNote}`
+          : `Uploaded ${uploadedTotal} files successfully!${skipNote}`
+      );
+      await fetchFiles(currentPath);
+      await fetchDeployments();
+      setTimeout(() => setUploadStatus(null), 5000);
+    } catch (err) {
+      setUploadStatus(
+        err instanceof Error
+          ? err.message
+          : isAr
+          ? "حدث خطأ أثناء رفع الملفات"
+          : "Error uploading files"
+      );
     } finally {
       setUploading(false);
-      e.target.value = "";
     }
+  };
+
+  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!selected || !e.target.files?.length) return;
+    const items = Array.from(e.target.files).map((f) => ({
+      file: f,
+      relPath: f.name,
+    }));
+    e.target.value = "";
+    await uploadBatch(items);
+  };
+
+  const handleUploadFolder = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!selected || !e.target.files?.length) return;
+    const IGNORED_DIRS = new Set([
+      "node_modules",
+      ".git",
+      "__pycache__",
+      ".venv",
+      "venv",
+      ".next",
+      ".cache",
+    ]);
+
+    const rawFiles = Array.from(e.target.files);
+    e.target.value = "";
+
+    const items: Array<{ file: File; relPath: string }> = [];
+    let skipped = 0;
+
+    for (const file of rawFiles) {
+      const webkitPath = (
+        file as File & { webkitRelativePath?: string }
+      ).webkitRelativePath;
+      const parts = (webkitPath || file.name).replace(/\\/g, "/").split("/");
+      // Strip the outer selected folder name so contents land directly in target dir
+      const relativeParts = parts.length > 1 ? parts.slice(1) : parts;
+      if (relativeParts.some((seg) => IGNORED_DIRS.has(seg))) {
+        skipped++;
+        continue;
+      }
+      const relPath = relativeParts.join("/") || file.name;
+      items.push({ file, relPath });
+    }
+
+    if (items.length === 0) {
+      setUploadStatus(
+        isAr
+          ? "المجلد فارغ أو يحتوي فقط على مجلدات مستبعدة (node_modules/.git)."
+          : "Folder is empty or only contains ignored directories."
+      );
+      setTimeout(() => setUploadStatus(null), 4000);
+      return;
+    }
+
+    await uploadBatch(items, skipped);
   };
 
   const handleCreateFileOrFolder = async (e: React.FormEvent) => {
@@ -950,12 +1054,20 @@ export default function DashboardPage() {
                             <span>{isAr ? "مجلد جديد" : "New Folder"}</span>
                           </button>
                           <button
+                            onClick={() => uploadFolderInputRef.current?.click()}
+                            disabled={uploading}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-600/20 px-3 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-600/30 disabled:opacity-50"
+                          >
+                            <Folder className="h-3.5 w-3.5 text-purple-300" />
+                            <span>{isAr ? "رفع مجلد مشروع" : "Upload Folder"}</span>
+                          </button>
+                          <button
                             onClick={() => uploadInputRef.current?.click()}
                             disabled={uploading}
                             className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white"
                           >
                             <Upload className="h-3.5 w-3.5" />
-                            <span>{uploading ? "..." : isAr ? "رفع ملفات" : "Upload"}</span>
+                            <span>{uploading ? "..." : isAr ? "رفع ملفات" : "Upload Files"}</span>
                           </button>
                           <input
                             ref={uploadInputRef}
@@ -964,8 +1076,35 @@ export default function DashboardPage() {
                             onChange={handleUploadFiles}
                             className="hidden"
                           />
+                          <input
+                            ref={(el) => {
+                              uploadFolderInputRef.current = el;
+                              if (el) {
+                                el.setAttribute("webkitdirectory", "");
+                                el.setAttribute("directory", "");
+                              }
+                            }}
+                            type="file"
+                            multiple
+                            onChange={handleUploadFolder}
+                            className="hidden"
+                          />
                         </div>
                       </div>
+
+                      {uploadStatus && (
+                        <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3.5 py-2 text-xs text-blue-200 flex items-center justify-between gap-2">
+                          <span>{uploadStatus}</span>
+                          {!uploading && (
+                            <button
+                              onClick={() => setUploadStatus(null)}
+                              className="text-slate-400 hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
 
                       {newItemMode && (
                         <form onSubmit={handleCreateFileOrFolder} className="flex gap-2">

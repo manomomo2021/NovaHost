@@ -41,21 +41,36 @@ export async function POST(
     const { id } = await ctx.params;
     const contentType = req.headers.get("content-type") || "";
 
-    // Real file upload via multipart/form-data
+    // Real file & full project folder upload via multipart/form-data
     if (contentType.includes("multipart/form-data")) {
       const form = await req.formData();
-      const targetDir = String(form.get("path") || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      const targetDir = String(form.get("path") || "")
+        .replace(/\\/g, "/")
+        .replace(/^\/+|\/+$/g, "");
+      const fileEntries = form.getAll("files");
+      const relEntries = form.getAll("relPaths");
       const uploaded: string[] = [];
 
-      for (const [, val] of form.entries()) {
-        if (val instanceof File) {
-          const buf = Buffer.from(await val.arrayBuffer());
-          const rel = targetDir ? `${targetDir}/${val.name}` : val.name;
-          writeFileContent(id, rel, buf);
-          uploaded.push(rel);
-        }
+      for (let i = 0; i < fileEntries.length; i++) {
+        const val = fileEntries[i];
+        if (!(val instanceof File)) continue;
+        const rawRel =
+          typeof relEntries[i] === "string" && String(relEntries[i]).trim()
+            ? String(relEntries[i])
+            : val.name;
+        const cleanRel = rawRel
+          .replace(/\\/g, "/")
+          .split("/")
+          .filter((seg) => seg && seg !== "." && seg !== "..")
+          .join("/");
+        if (!cleanRel) continue;
+
+        const buf = Buffer.from(await val.arrayBuffer());
+        const rel = targetDir ? `${targetDir}/${cleanRel}` : cleanRel;
+        writeFileContent(id, rel, buf);
+        uploaded.push(rel);
       }
-      return NextResponse.json({ ok: true, uploaded });
+      return NextResponse.json({ ok: true, uploaded, count: uploaded.length });
     }
 
     // JSON actions: write file or mkdir
