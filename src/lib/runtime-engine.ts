@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { spawn, ChildProcess } from "child_process";
+import { spawn, spawnSync, ChildProcess } from "child_process";
 import {
   BackupEntry,
   DeploymentSummary,
@@ -445,14 +445,54 @@ export function startDeployment(id: string): DeploymentSummary | null {
   fs.mkdirSync(cwd, { recursive: true });
   syncEnvFile(id, rec.env);
 
+  let effectiveCmd = rec.startupCmd.trim();
+  const pyMatch = effectiveCmd.match(/^(python3?|py)\s+([^\s]+\.py)\b/i);
+  const nodeMatch = effectiveCmd.match(/^node\s+([^\s]+\.(?:m|c)?js)\b/i);
+
+  if (pyMatch && !fs.existsSync(path.join(cwd, pyMatch[2]))) {
+    const candidates = ["run_all.py", "bot.py", "app.py", "main.py", "run.py", "server.py"];
+    const rootPy = fs
+      .readdirSync(cwd, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith(".py"))
+      .map((e) => e.name);
+    const found =
+      candidates.find((c) => fs.existsSync(path.join(cwd, c))) ||
+      (rootPy.length === 1 ? rootPy[0] : null);
+    if (found) {
+      effectiveCmd = `${pyMatch[1]} ${found}`;
+      pushLog(
+        id,
+        "WARN",
+        `Entry file "${pyMatch[2]}" not found — auto-detected "${found}". Update Startup Command in Settings to make it permanent.`
+      );
+    }
+  } else if (nodeMatch && !fs.existsSync(path.join(cwd, nodeMatch[1]))) {
+    const candidates = ["index.js", "bot.js", "app.js", "server.js", "main.js"];
+    const rootJs = fs
+      .readdirSync(cwd, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith(".js"))
+      .map((e) => e.name);
+    const found =
+      candidates.find((c) => fs.existsSync(path.join(cwd, c))) ||
+      (rootJs.length === 1 ? rootJs[0] : null);
+    if (found) {
+      effectiveCmd = `node ${found}`;
+      pushLog(
+        id,
+        "WARN",
+        `Entry file "${nodeMatch[1]}" not found — auto-detected "${found}". Update Startup Command in Settings to make it permanent.`
+      );
+    }
+  }
+
   const envMap: NodeJS.ProcessEnv = { ...process.env, PYTHONUNBUFFERED: "1" };
   for (const v of rec.env) {
     if (v.key) envMap[v.key] = v.value;
   }
 
-  pushLog(id, "INFO", `Starting command: ${rec.startupCmd}`);
+  pushLog(id, "INFO", `Starting command: ${effectiveCmd}`);
 
-  const proc = spawn(rec.startupCmd, {
+  const proc = spawn(effectiveCmd, {
     cwd,
     env: envMap,
     shell: true,
@@ -505,8 +545,9 @@ export function stopDeployment(id: string): DeploymentSummary | null {
     pushLog(id, "WARN", `Stopping process (PID: ${running.pid ?? "unknown"})...`);
     try {
       if (process.platform === "win32" && running.pid) {
-        spawn("taskkill", ["/pid", String(running.pid), "/T", "/F"], {
+        spawnSync("taskkill", ["/pid", String(running.pid), "/T", "/F"], {
           windowsHide: true,
+          stdio: "ignore",
         });
       } else {
         running.proc.kill("SIGTERM");
