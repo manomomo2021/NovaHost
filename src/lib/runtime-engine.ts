@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { spawn, spawnSync, ChildProcess } from "child_process";
 import {
@@ -41,7 +42,11 @@ interface EngineState {
   logSeq: number;
 }
 
-const DATA_ROOT = path.join(process.cwd(), ".novahost-data");
+const DATA_ROOT =
+  process.env.NOVAHOST_DATA_DIR ||
+  (process.env.VERCEL
+    ? path.join(os.tmpdir(), "novahost-data")
+    : path.join(process.cwd(), ".novahost-data"));
 const DEPLOYMENTS_DIR = path.join(DATA_ROOT, "deployments");
 const BACKUPS_DIR = path.join(DATA_ROOT, "backups");
 const REGISTRY_FILE = path.join(DATA_ROOT, "registry.json");
